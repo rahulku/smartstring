@@ -42,10 +42,13 @@ impl GenericString for BoxedString {
         debug_assert!(self.len <= self.cap);
     }
 
-    fn as_mut_capacity_slice(&mut self) -> &mut [u8] {
+    fn as_mut_capacity_slice(&mut self) -> &mut [core::mem::MaybeUninit<u8>] {
         #[allow(unsafe_code)]
         unsafe {
-            core::slice::from_raw_parts_mut(self.ptr.as_ptr(), self.capacity())
+            core::slice::from_raw_parts_mut(
+                self.ptr.as_ptr().cast::<core::mem::MaybeUninit<u8>>(),
+                self.capacity(),
+            )
         }
     }
 }
@@ -115,7 +118,7 @@ impl BoxedString {
     pub(crate) fn from_str(cap: usize, src: &str) -> Self {
         let mut out = Self::new(cap);
         out.len = src.len();
-        out.as_mut_capacity_slice()[..src.len()].copy_from_slice(src.as_bytes());
+        crate::ops::write_bytes(&mut out.as_mut_capacity_slice()[..src.len()], src.as_bytes());
         out
     }
 

@@ -60,8 +60,14 @@ impl GenericString for InlineString {
         self.marker.set_data(size as u8);
     }
 
-    fn as_mut_capacity_slice(&mut self) -> &mut [u8] {
-        self.data.as_mut()
+    fn as_mut_capacity_slice(&mut self) -> &mut [core::mem::MaybeUninit<u8>] {
+        #[allow(unsafe_code)]
+        unsafe {
+            core::slice::from_raw_parts_mut(
+                self.data.as_mut_ptr().cast::<core::mem::MaybeUninit<u8>>(),
+                self.data.len(),
+            )
+        }
     }
 }
 

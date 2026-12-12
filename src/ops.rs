@@ -14,12 +14,21 @@
 
 use core::{
     marker::PhantomData,
+    mem::MaybeUninit,
     ops::{Bound, Deref, DerefMut, RangeBounds},
 };
 
 pub(crate) trait GenericString: Deref<Target = str> + DerefMut<Target = str> {
     fn set_size(&mut self, size: usize);
-    fn as_mut_capacity_slice(&mut self) -> &mut [u8];
+    fn as_mut_capacity_slice(&mut self) -> &mut [MaybeUninit<u8>];
+}
+
+pub(crate) fn write_bytes(dst: &mut [MaybeUninit<u8>], src: &[u8]) {
+    assert_eq!(dst.len(), src.len());
+    #[allow(unsafe_code)]
+    unsafe {
+        core::ptr::copy_nonoverlapping(src.as_ptr(), dst.as_mut_ptr().cast::<u8>(), src.len());
+    }
 }
 
 macro_rules! string_op_grow {
@@ -91,7 +100,7 @@ fn insert_bytes<S: GenericString>(this: &mut S, index: usize, src: &[u8]) {
     if src_len > 0 {
         let buf = this.as_mut_capacity_slice();
         buf.copy_within(index..len, tail_index);
-        buf[index..tail_index].copy_from_slice(src);
+        write_bytes(&mut buf[index..tail_index], src);
         this.set_size(len + src_len);
     }
 }
@@ -105,7 +114,10 @@ impl PushStr {
     pub(crate) fn op<S: GenericString>(this: &mut S, string: &str) {
         let len = this.len();
         let new_len = len + string.len();
-        this.as_mut_capacity_slice()[len..new_len].copy_from_slice(string.as_bytes());
+        write_bytes(
+            &mut this.as_mut_capacity_slice()[len..new_len],
+            string.as_bytes(),
+        );
         this.set_size(new_len);
     }
 }
@@ -118,10 +130,13 @@ impl Push {
 
     pub(crate) fn op<S: GenericString>(this: &mut S, ch: char) {
         let len = this.len();
-        let written = ch
-            .encode_utf8(&mut this.as_mut_capacity_slice()[len..])
-            .len();
-        this.set_size(len + written);
+        let mut encoded = [0u8; 4];
+        let bytes = ch.encode_utf8(&mut encoded).as_bytes();
+        write_bytes(
+            &mut this.as_mut_capacity_slice()[len..len + bytes.len()],
+            bytes,
+        );
+        this.set_size(len + bytes.len());
     }
 }
 
@@ -264,7 +279,10 @@ impl ReplaceRange {
         let end_size = len - end;
         this.as_mut_capacity_slice().copy_within(end..len, new_end);
         if replace_len > 0 {
-            this.as_mut_capacity_slice()[start..new_end].copy_from_slice(replace_with.as_bytes());
+            write_bytes(
+                &mut this.as_mut_capacity_slice()[start..new_end],
+                replace_with.as_bytes(),
+            );
         }
         this.set_size(start + replace_len + end_size);
     }
